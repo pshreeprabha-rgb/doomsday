@@ -14,19 +14,19 @@ The server may batch events every 50-100 ms. The frontend must accept either one
 
 | type | fields | meaning |
 | --- | --- | --- |
-| `hello` | `schema_version` (int), `seed` (int) | First message after connecting |
+| `hello` | `schema_version` (int), `seed` (int), optional `mode` (`"LIVE"`/`"MOCK"`) | First message after connecting |
 | `tick` | `sim_time`, `instability` (0-1), `jammer_mode` (`off`/`sweep`/`camp`/`follow`), `epoch` (int), `seed` (int), optional `bandwidth_pct` (int), optional `direct_link_down` (bool) | Periodic heartbeat with current simulation state |
 | `epoch_changed` | `old`, `new`, `cause` (string, e.g. `manual`, `threat_response`, `leak`) | The epoch rotated |
 | `droplet_sent` | `id`, `tier` (1 or 2), `channel` (0-4), `epoch` | Sender emitted a droplet |
 | `droplet_dropped` | `id`, `channel`, `reason` (`loss`/`jammed`) | Channel destroyed a droplet |
 | `droplet_accepted` | `id`, `tier`, optional `via` (string, relay node id) | Receiver authenticated and accepted a droplet (direct or via relay) |
 | `droplet_quarantined` | `id`, `reason` (`bad_tag`/`stale_epoch`/`replay`), `claimed_epoch` | Receiver rejected a droplet before decoding |
-| `tier1_decoded` | `packets_used`, `pct_of_sent`, `payload` | Distress message fully recovered |
+| `tier1_decoded` | `packets_used`, `pct_of_sent`, `payload`, optional `msg_id`, optional `priority`, optional `order` | Distress message (or queued burst message) fully recovered |
 | `tier2_progress` | `decoded`, `total`, `pct`, optional `pixels` | Emblem reconstruction progress |
 | `channel_heatmap` | `weights` (5 floats), `blacklisted` (list of channel ints), `beacon_ok` (bool), optional `active_channel` (int) | Bandit state and channel health |
 | `baseline_stats` | `retransmits`, `acks_lost`, `delivered_pct`, `stalled` (bool), optional `elapsed_s`, optional `completion_time_s`, `repetition`: `{delivered_pct, stalled, gap_count?, completion_time_s?}`, optional `selective_repeat`: `{retransmits, acks_lost, delivered_pct, stalled, elapsed_s?, completion_time_s?}` | Conventional stop-and-wait ARQ, selective-repeat ARQ, and repetition x3 comparison |
 | `stats` | `sent`, `lost`, `quarantined`, `overhead_pct`, `t_first_critical_ms` | Summary strip numbers |
-| `threat_classification` | `label`, `confidence` (0-1), `probs` (object), `countermeasure` (string), `window_features` (object) | Output of the ML classifier ("Shuri's Eye") |
+| `threat_classification` | `label`, `confidence` (0-1), `probs` (object), `countermeasure` (string), `window_features` (object), optional `stale` (bool), optional `label_state` (`LIVE`/`STALE`) | Output of the ML classifier ("Shuri's Eye") |
 | `node_added` | `node_id`, `relay_path` (list of node ids) | A new node joined and a relay path exists |
 | `retrain_done` | `attack` (string), `accuracy` (0-1), `classes` (list of strings) | Classifier retrained for a new attack class |
 
@@ -57,6 +57,8 @@ Each control is a JSON object with `type` and its fields.
 | `reset` | none | Resets simulation to defaults and the default seed |
 | `add_node` | none | Adds a node and a relay path (store-and-forward) |
 | `set_direct_link` | `down` (bool) | Simulates direct-link failure (`true`) so only relay nodes can deliver |
+| `send_burst` | none (optional `messages` list) | Queues simultaneous Tier-1 messages (MEDICAL > LOGISTICS > STATUS) |
+| `set_sensor_blackout` | `on` (bool) | Simulates missing/stale ML features; holds last confident label marked STALE |
 | `retrain` | `attack` (string, optional) | Retrains the classifier for a new attack class |
 | `restore_baseline` | none | Reloads the saved baseline ML model without overwriting it |
 | `start_demo` | none | Starts the scripted auto-demo on the fixed seed |
@@ -95,3 +97,5 @@ The button label must say it is a macro of three operations.
 - 19 Dec 2026, 12:05 IST, v2: added `hello`, `epoch_changed`, `node_added`, `retrain_done`, controls `add_node`, `retrain`, `start_demo`; crypto notes (16-byte tag, derived nonce).
 - 19 Dec 2026, 12:48 IST, v2.1: added optional `bandwidth_pct` on `tick`; added optional timing fields and `selective_repeat` sub-object on `baseline_stats`.
 - 19 Dec 2026, 13:02 IST, v2.2: added optional `via` on `droplet_accepted`, optional `direct_link_down` on `tick`, controls `set_direct_link` and `restore_baseline`.
+- 19 Dec 2026, 13:26 IST, v2.3: added optional `msg_id`/`priority`/`order` on `tier1_decoded`, optional `stale`/`label_state` on `threat_classification`, controls `send_burst` and `set_sensor_blackout`.
+- 19 Dec 2026, 13:41 IST, v2.4: added optional `mode` (`"LIVE"`/`"MOCK"`) on `hello` to distinguish `mock_server.py` from `main.py`.

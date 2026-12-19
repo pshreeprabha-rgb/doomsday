@@ -90,6 +90,8 @@ class MockSession:
         self.t_first_critical_ms: int | None = None
         self.tier2_decoded = 0
         self.tier2_total = 32
+        self.tier2_accepted = 0
+        self.tier2_frozen_overhead_pct: float | None = None
         self.revealed_pixels: list[int] = []
         self.arq_retransmits = 0
         self.arq_acks_lost = 0
@@ -148,6 +150,8 @@ class MockSession:
         self.tier1_packets = 0
         self.t_first_critical_ms = None
         self.tier2_decoded = 0
+        self.tier2_accepted = 0
+        self.tier2_frozen_overhead_pct = None
         self.revealed_pixels = []
         self.arq_retransmits = 0
         self.arq_acks_lost = 0
@@ -164,7 +168,7 @@ class MockSession:
         self.last_cls_time = -1.0
         self.last_tick_time = -1.0
         self.last_epoch_auto_bump = -20.0
-        self.emit("hello", schema_version=2, seed=self.seed)
+        self.emit("hello", schema_version=2, seed=self.seed, mode="MOCK")
         self.emit(
             "tick",
             sim_time=0.0,
@@ -309,6 +313,7 @@ class MockSession:
                             payload=DISTRESS_PAYLOAD,
                         )
                 elif self.tier2_decoded < self.tier2_total:
+                    self.tier2_accepted += 1
                     if self.rng.random() < 0.45:
                         self.tier2_decoded += 1
                         target_count = int(
@@ -316,6 +321,11 @@ class MockSession:
                         )
                         new_pixels = GLYPH_PIXELS[:target_count]
                         self.revealed_pixels = new_pixels
+                        if self.tier2_decoded >= self.tier2_total and self.tier2_frozen_overhead_pct is None:
+                            self.tier2_frozen_overhead_pct = round(
+                                max(0.0, (self.tier2_accepted / float(self.tier2_total) - 1.0) * 100.0),
+                                1,
+                            )
                         self.emit(
                             "tier2_progress",
                             decoded=self.tier2_decoded,
@@ -365,9 +375,15 @@ class MockSession:
             },
         )
 
-        overhead_pct = round(max(0.0, (self.sent - self.tier2_decoded) / max(1, self.tier2_decoded) * 100.0), 1)
-        if self.tier2_decoded == 0:
+        if self.tier2_frozen_overhead_pct is not None:
+            overhead_pct = self.tier2_frozen_overhead_pct
+        elif self.tier2_decoded == 0:
             overhead_pct = 0.0
+        else:
+            overhead_pct = round(
+                max(0.0, (self.tier2_accepted / float(self.tier2_total) - 1.0) * 100.0),
+                1,
+            )
         self.emit(
             "stats",
             sent=self.sent,
@@ -439,7 +455,7 @@ class MockSession:
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
     session = MockSession(ws)
-    session.emit("hello", schema_version=2, seed=session.seed)
+    session.emit("hello", schema_version=2, seed=session.seed, mode="MOCK")
     session.emit(
         "tick",
         sim_time=0.0,

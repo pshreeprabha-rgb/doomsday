@@ -80,9 +80,48 @@ def test_channel_and_baselines() -> None:
     assert 0.0 <= rep.delivered_pct <= 100.0
 
 
+def test_overhead_frozen_main_and_mock() -> None:
+    from server.main import KimoyoSession
+    from server.mock_server import MockSession
+
+    class _DummyWS:
+        pass
+
+    # Real server: seed 138 and seed 89067 freeze overhead_pct once Tier 2 completes
+    for seed in (138, 89067):
+        s = KimoyoSession(_DummyWS())
+        s.handle_control({"type": "reroll", "seed": seed})
+        s.pending_events = []
+        frozen_oh = None
+        for _ in range(300):
+            s.step(0.1)
+            if s.t2_dec.done and frozen_oh is None:
+                frozen_oh = s.t2_dec.overhead_pct
+            s.pending_events = []
+        assert frozen_oh is not None
+        assert s.t2_dec.overhead_pct == frozen_oh, f"overhead drifted on seed {seed}"
+        print(f"[OK] main seed={seed} frozen overhead_pct={frozen_oh}%")
+
+    # Mock server: overhead_pct must stay frozen and never divide total self.sent
+    ms = MockSession(_DummyWS())
+    ms.reset_state(89067)
+    mock_frozen = None
+    for _ in range(350):
+        ms.step(0.1)
+        if ms.tier2_decoded >= ms.tier2_total and mock_frozen is None:
+            mock_frozen = ms.tier2_frozen_overhead_pct
+        ms.pending_events = []
+    assert mock_frozen is not None
+    assert ms.tier2_frozen_overhead_pct == mock_frozen
+    assert ms.tier2_frozen_overhead_pct < 500.0
+    ms.reset_state(138)
+    assert ms.tier2_frozen_overhead_pct is None
+
+
 if __name__ == "__main__":
     test_crypto_quarantine_and_nonce_safety()
     test_tier1_and_tier2_codecs()
     test_hopper_beacon_fallback()
     test_channel_and_baselines()
+    test_overhead_frozen_main_and_mock()
     print("ALL SMOKE TESTS PASSED")

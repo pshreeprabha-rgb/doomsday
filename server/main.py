@@ -122,9 +122,13 @@ class KimoyoSession:
         self.last_cls_s = -1.0
         self.demo_running = False
         self.demo_step = 0
+        self.sensor_blackout = False
+        self._last_confident_label = "normal_instability"
+        self._last_confident_conf = 0.0
+        self._last_confident_probs: dict[str, float] = {}
         self.pending_events = []
 
-        self.emit("hello", schema_version=2, seed=self.seed)
+        self.emit("hello", schema_version=2, seed=self.seed, mode="LIVE")
         self.emit(
             "tick",
             sim_time=0.0,
@@ -226,6 +230,10 @@ class KimoyoSession:
             self.emit("node_added", **info)
         elif ctype == "set_direct_link":
             self.channel.set_direct_link_down(bool(msg.get("down", False)))
+        elif ctype == "send_burst":
+            self.scheduler.enqueue_burst()
+        elif ctype == "set_sensor_blackout":
+            self.sensor_blackout = bool(msg.get("on", True))
         elif ctype == "retrain":
             attack = str(msg.get("attack") or "burst_spoof")
             result = handle_retrain(self, attack)
@@ -272,17 +280,38 @@ class KimoyoSession:
     def _classify_and_respond(self) -> None:
         feats = self.window.extract_dict()
         vec = self.window.extract_vector()
+        window_sent = self.window.sent
         self.window.reset()
+
+        # Sensor / feature blackout (or empty stale window): hold last confident label
+        if self.sensor_blackout or window_sent == 0:
+            stale_conf = max(0.1, round(self._last_confident_conf * 0.6, 3)) if self._last_confident_conf > 0 else 0.1
+            self.emit(
+                "threat_classification",
+                label=self._last_confident_label,
+                confidence=stale_conf,
+                probs=dict(self._last_confident_probs),
+                countermeasure="none",
+                window_features=feats,
+                stale=True,
+                label_state="STALE",
+            )
+            return
 
         if self.ml_bundle is None:
             return
         clf = self.ml_bundle["model"]
-        classes = list(self.ml_bundle["classes"])
+        classes = [str(c) for c in self.ml_bundle["classes"]]
         proba = clf.predict_proba([vec])[0]
         best_idx = int(proba.argmax())
         label = str(classes[best_idx])
         confidence = float(proba[best_idx])
         probs = {str(c): round(float(p), 3) for c, p in zip(classes, proba)}
+
+        if confidence >= 0.55:
+            self._last_confident_label = label
+            self._last_confident_conf = confidence
+            self._last_confident_probs = dict(probs)
 
         countermeasure = "none"
         if label == "jamming" and confidence >= 0.45:
@@ -313,6 +342,8 @@ class KimoyoSession:
             probs=probs,
             countermeasure=countermeasure,
             window_features=feats,
+            stale=False,
+            label_state="LIVE",
         )
 
     def step(self, dt: float) -> None:
@@ -385,16 +416,33 @@ class KimoyoSession:
 
             droplet.payload = vres.plaintext
             if droplet.tier == 1:
-                newly_done = self.t1_dec.receive(droplet)
-                if newly_done:
-                    self.t_first_critical_ms = self.t_ms()
-                    pct_sent = round(100.0 * self.t1_dec.packets_received / max(1, self.sent), 1)
-                    self.emit(
-                        "tier1_decoded",
-                        packets_used=self.t1_dec.packets_received,
-                        pct_of_sent=pct_sent,
-                        payload=self.t1_dec.payload_text(),
-                    )
+                if droplet.msg_id:
+                    item = self.scheduler.get_queue_item(droplet.msg_id)
+                    if item is not None and item.decoder.receive(droplet):
+                        item.decoded_at_ms = self.t_ms()
+                        self.scheduler.decoded_order.append(item)
+                        order = len(self.scheduler.decoded_order)
+                        pct_sent = round(100.0 * item.decoder.packets_received / max(1, self.sent), 1)
+                        self.emit(
+                            "tier1_decoded",
+                            packets_used=item.decoder.packets_received,
+                            pct_of_sent=pct_sent,
+                            payload=item.decoder.payload_text(),
+                            msg_id=item.msg_id,
+                            priority=item.priority,
+                            order=order,
+                        )
+                else:
+                    newly_done = self.t1_dec.receive(droplet)
+                    if newly_done:
+                        self.t_first_critical_ms = self.t_ms()
+                        pct_sent = round(100.0 * self.t1_dec.packets_received / max(1, self.sent), 1)
+                        self.emit(
+                            "tier1_decoded",
+                            packets_used=self.t1_dec.packets_received,
+                            pct_of_sent=pct_sent,
+                            payload=self.t1_dec.payload_text(),
+                        )
             else:
                 improved = self.t2_dec.receive(droplet)
                 if improved or self.t2_dec.done:

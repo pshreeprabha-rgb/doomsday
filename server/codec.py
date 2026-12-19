@@ -83,6 +83,36 @@ class Droplet:
     kind: str  # "sys", "parity", "lt"
     seq: int  # within tier stream
     payload: bytes  # 16 bytes
+    msg_id: str = ""
+
+
+DEFAULT_BURST_MESSAGES: list[tuple[str, int, str]] = [
+    (
+        "STATUS",
+        1,
+        json.dumps({"priority": "STATUS", "msg": "PERIMETER SENSORS NOMINAL. BATTERY 78%."}),
+    ),
+    (
+        "LOGISTICS",
+        2,
+        json.dumps({"priority": "LOGISTICS", "msg": "MED-KIT DROP NEEDED AT GRID 4B."}),
+    ),
+    (
+        "MEDICAL",
+        3,
+        json.dumps({"priority": "MEDICAL", "msg": "CRITICAL CASUALTY. TRAUMA TEAM NOW."}),
+    ),
+]
+
+
+@dataclass
+class Tier1QueueItem:
+    msg_id: str
+    priority: str
+    rank: int
+    encoder: Tier1Codec
+    decoder: Tier1Decoder
+    decoded_at_ms: int | None = None
 
 
 class Tier1Codec:
@@ -332,15 +362,58 @@ class Tier2LTDecoder:
 class PriorityScheduler:
     """Schedules Tier 1 droplets strictly ahead of Tier 2.
 
-    Under reduced bandwidth, Tier 1 keeps priority until decoded; afterwards
-    Tier 2 takes the full budget (with occasional Tier 1 maintenance if needed).
+    Supports both a single default Tier 1 message and a multi-message priority
+    queue (e.g. MEDICAL=3 > LOGISTICS=2 > STATUS=1). Higher-rank undecoded
+    messages always preempt lower-rank messages and Tier 2.
     """
 
     def __init__(self, t1: Tier1Codec, t2: Tier2LTCodec) -> None:
         self.t1 = t1
         self.t2 = t2
+        self.queue: list[Tier1QueueItem] = []
+        self.decoded_order: list[Tier1QueueItem] = []
+
+    def enqueue_burst(self, messages: list[tuple[str, int, str]] | None = None) -> list[Tier1QueueItem]:
+        """Queue multiple Tier 1 messages; sorts strictly by descending priority rank."""
+        specs = messages if messages is not None else DEFAULT_BURST_MESSAGES
+        new_items: list[Tier1QueueItem] = []
+        for idx, (prio, rank, text) in enumerate(specs, start=1):
+            enc = Tier1Codec(text)
+            dec = Tier1Decoder(enc.k, enc.raw_len, enc.parity_groups)
+            item = Tier1QueueItem(
+                msg_id=f"{prio}-{len(self.queue) + idx}",
+                priority=prio,
+                rank=int(rank),
+                encoder=enc,
+                decoder=dec,
+            )
+            new_items.append(item)
+        self.queue.extend(new_items)
+        # Highest priority rank first
+        self.queue.sort(key=lambda it: -it.rank)
+        return new_items
+
+    def active_queue_item(self) -> Tier1QueueItem | None:
+        for item in self.queue:
+            if not item.decoder.done:
+                return item
+        return None
+
+    def get_queue_item(self, msg_id: str) -> Tier1QueueItem | None:
+        for item in self.queue:
+            if item.msg_id == msg_id:
+                return item
+        return None
+
+    def has_pending_burst(self) -> bool:
+        return self.active_queue_item() is not None
 
     def next_droplet(self, droplet_id: int, tier1_done: bool) -> Droplet:
         if not tier1_done:
             return self.t1.next_droplet(droplet_id)
+        item = self.active_queue_item()
+        if item is not None:
+            dr = item.encoder.next_droplet(droplet_id)
+            dr.msg_id = item.msg_id
+            return dr
         return self.t2.next_droplet(droplet_id)

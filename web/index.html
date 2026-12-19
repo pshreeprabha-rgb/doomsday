@@ -40,6 +40,7 @@
         <span class="meta-label">JAM</span>
         <span id="top-jam-badge" class="status-badge neutral sm">—</span>
       </div>
+      <span id="mock-banner" class="mock-badge hidden">MOCK SERVER - NOT LIVE ENGINE</span>
     </div>
 
     <div class="top-actions">
@@ -167,6 +168,7 @@
               <span>FIRST DECODE: <strong id="t1-time" class="gold">—</strong></span>
               <span>% OF SENT: <strong id="t1-pct-sent">—</strong></span>
             </div>
+            <div id="burst-list" class="burst-list mono hidden" aria-label="Tier-1 priority burst delivery order"></div>
           </div>
 
           <div class="sub-block">
@@ -230,6 +232,7 @@
       <div class="shuri-box">
         <div class="shuri-head">
           <span class="shuri-title">SHURI'S EYE</span>
+          <span id="shuri-state" class="status-badge neutral sm">—</span>
           <span id="shuri-label" class="shuri-label mono">—</span>
           <span id="shuri-conf" class="shuri-conf mono">—</span>
           <span id="shuri-cm" class="shuri-cm mono">CM: —</span>
@@ -287,6 +290,8 @@
         <button id="btn-beacon" class="btn" type="button">KILL BEACON</button>
         <button id="btn-add-node" class="btn" type="button">ADD NODE</button>
         <button id="btn-direct-link" class="btn" type="button">CUT DIRECT LINK</button>
+        <button id="btn-burst" class="btn btn-gold-outline" type="button">SEND BURST (3)</button>
+        <button id="btn-blackout" class="btn" type="button">SENSOR BLACKOUT</button>
         <button id="btn-reroll" class="btn" type="button">REROLL SEED</button>
         <button id="btn-restore-ml" class="btn" type="button">RESTORE BASELINE</button>
       </div>

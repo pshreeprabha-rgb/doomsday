@@ -30,6 +30,7 @@
     seed: $("seed-value"),
     nodes: $("nodes-value"),
     topJamBadge: $("top-jam-badge"),
+    mockBanner: $("mock-banner"),
     relayPathBar: $("relay-path-bar"),
     jamEvadeBar: $("jam-evade-bar"),
     captionBar: $("caption-bar"),
@@ -61,6 +62,7 @@
     t1Packets: $("t1-packets"),
     t1Time: $("t1-time"),
     t1PctSent: $("t1-pct-sent"),
+    burstList: $("burst-list"),
     t2Pct: $("t2-pct"),
     t2Bar: $("t2-bar"),
     t2Chunks: $("t2-chunks"),
@@ -69,6 +71,7 @@
     wfCanvas: $("waterfall-canvas"),
     jamBadge: $("jam-badge"),
     beaconBadge: $("beacon-badge"),
+    shuriState: $("shuri-state"),
     shuriLabel: $("shuri-label"),
     shuriConf: $("shuri-conf"),
     shuriCm: $("shuri-cm"),
@@ -86,6 +89,8 @@
     btnBeacon: $("btn-beacon"),
     btnAddNode: $("btn-add-node"),
     btnDirectLink: $("btn-direct-link"),
+    btnBurst: $("btn-burst"),
+    btnBlackout: $("btn-blackout"),
     btnReroll: $("btn-reroll"),
     btnRestoreMl: $("btn-restore-ml"),
     btnRetrain: $("btn-retrain"),
@@ -105,6 +110,7 @@
   let connected = false;
   let beaconKilled = false;
   let directLinkDown = false;
+  let sensorBlackoutOn = false;
   let relayLoggedOnce = false;
   let relayPath = ["SRC-0", "DST-0"];
   let leakConfirmTimer = null;
@@ -188,6 +194,9 @@
     el.kimoyoState.textContent = "OFFLINE";
     el.kimoyoState.className = "status-badge disconnected";
     el.jamBadge.textContent = "JAM: —";
+    el.topJamBadge.textContent = "—";
+    el.topJamBadge.className = "status-badge neutral sm";
+    if (el.mockBanner) el.mockBanner.classList.add("hidden");
     el.beaconBadge.textContent = "BCN: —";
   }
 
@@ -223,16 +232,36 @@
     tier1Decoded = false;
     tFirstCriticalMs = null;
     lastArqSummary = "waiting";
+    currentJamMode = "off";
     directLinkDown = false;
+    sensorBlackoutOn = false;
+    if (el.btnBlackout) el.btnBlackout.textContent = "SENSOR BLACKOUT";
+    if (el.burstList) {
+      el.burstList.innerHTML = "";
+      el.burstList.classList.add("hidden");
+    }
+    if (el.shuriState) {
+      el.shuriState.textContent = "—";
+      el.shuriState.className = "status-badge neutral sm";
+    }
     relayLoggedOnce = false;
     relayPath = ["SRC-0", "DST-0"];
     if (el.btnDirectLink) el.btnDirectLink.textContent = "CUT DIRECT LINK";
-    updateRelayPathBar(false);
-    updateJamEvadeBanner();
-    updateRaceLine();
     activeChannel = -1;
     blacklisted = new Set();
     wfRows = [];
+    updateChannelLabels();
+    updateRelayPathBar(false);
+    updateJamEvadeBanner();
+    updateRaceLine();
+    el.arqPct.textContent = "—";
+    el.arqBar.style.width = "0%";
+    el.arqRetrans.textContent = "—";
+    el.arqAcksLost.textContent = "—";
+    el.srPct.textContent = "—";
+    el.srBar.style.width = "0%";
+    el.repPct.textContent = "—";
+    el.repBar.style.width = "0%";
     nodesCount = 2;
     el.nodes.textContent = String(nodesCount);
     el.tickerQ.textContent = "0";
@@ -329,8 +358,11 @@
     switch (ev.type) {
       case "hello":
         el.seed.textContent = String(ev.seed);
+        if (el.mockBanner) {
+          el.mockBanner.classList.toggle("hidden", ev.mode !== "MOCK");
+        }
         resetLocalRunState();
-        addTicker("info", tMs, `HELLO schema=v${ev.schema_version} seed=${ev.seed}`);
+        addTicker("info", tMs, `HELLO schema=v${ev.schema_version} seed=${ev.seed}${ev.mode ? ` mode=${ev.mode}` : ""}`);
         break;
 
       case "tick":
@@ -416,6 +448,17 @@
         break;
 
       case "tier1_decoded": {
+        if (ev.msg_id && ev.priority) {
+          if (el.burstList) {
+            el.burstList.classList.remove("hidden");
+            const row = document.createElement("div");
+            row.className = "burst-item";
+            row.innerHTML = `<span class="gold">#${ev.order || "?"} ${ev.priority}</span><span>${tMs} ms (${ev.packets_used} pkts)</span>`;
+            el.burstList.appendChild(row);
+          }
+          addTicker("ok", tMs, `BURST #${ev.order || "?"} ${ev.priority} DECODED (${ev.packets_used} pkts)`);
+          break;
+        }
         tier1Decoded = true;
         el.t1Status.textContent = "DECODED";
         el.t1Status.className = "status-badge ok sm";
@@ -554,6 +597,11 @@
         el.shuriLabel.textContent = String(ev.label);
         el.shuriConf.textContent = `${(Number(ev.confidence || 0) * 100).toFixed(0)}%`;
         el.shuriCm.textContent = `CM: ${ev.countermeasure || "none"}`;
+        if (el.shuriState) {
+          const isStale = Boolean(ev.stale) || ev.label_state === "STALE";
+          el.shuriState.textContent = isStale ? "STALE" : "LIVE";
+          el.shuriState.className = `status-badge sm ${isStale ? "warn" : "ok"}`;
+        }
         renderShuriProbs(ev.probs || {});
         break;
 
@@ -874,6 +922,24 @@
       const nextDown = !directLinkDown;
       if (sendControl({ type: "set_direct_link", down: nextDown })) {
         showFeedback(nextDown ? "DIRECT LINK CUT" : "DIRECT LINK RESTORED");
+      }
+    });
+  }
+
+  if (el.btnBurst) {
+    el.btnBurst.addEventListener("click", () => {
+      if (sendControl({ type: "send_burst" })) {
+        showFeedback("BURST QUEUED: MEDICAL > LOGISTICS > STATUS");
+      }
+    });
+  }
+
+  if (el.btnBlackout) {
+    el.btnBlackout.addEventListener("click", () => {
+      sensorBlackoutOn = !sensorBlackoutOn;
+      if (sendControl({ type: "set_sensor_blackout", on: sensorBlackoutOn })) {
+        el.btnBlackout.textContent = sensorBlackoutOn ? "RESTORE SENSORS" : "SENSOR BLACKOUT";
+        showFeedback(sensorBlackoutOn ? "SENSOR BLACKOUT ON" : "SENSORS RESTORED");
       }
     });
   }

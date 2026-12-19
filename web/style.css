@@ -164,6 +164,18 @@ html, body {
   border-color: var(--gold);
 }
 
+.mock-badge {
+  display: inline-block;
+  padding: 6px 12px;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: var(--red);
+  color: var(--bg);
+  border: 2px solid var(--text);
+}
+
 /* CAPTION BAR */
 .caption-bar {
   display: flex;
@@ -806,4 +818,20 @@ input[type="range"] {
   padding: 4px 8px;
   background: #210d11;
   border: 1px solid var(--red);
+}
+
+.burst-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--gold-dim);
+  font-size: 16px;
+  color: var(--text);
+}
+.burst-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
 }
