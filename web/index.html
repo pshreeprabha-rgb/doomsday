@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KIMOYO LINK — Resilient Emergency Comms Console</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="flash-overlay" aria-hidden="true"></div>
+
+  <!-- TOP STRIP -->
+  <header class="top-strip">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"></div>
+      <div>
+        <div class="brand-title">KIMOYO LINK</div>
+        <div class="brand-sub">WAKANDA PROTOCOL // SDR CONSOLE</div>
+      </div>
+    </div>
+
+    <div class="top-meta">
+      <div class="meta-cell">
+        <span class="meta-label">LINK</span>
+        <span id="ws-status" class="status-badge disconnected">DISCONNECTED</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-label">EPOCH</span>
+        <span id="epoch-value" class="meta-val mono gold">—</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-label">SEED</span>
+        <span id="seed-value" class="meta-val mono">—</span>
+      </div>
+      <div class="meta-cell">
+        <span class="meta-label">NODES</span>
+        <span id="nodes-value" class="meta-val mono">—</span>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button id="btn-demo" class="btn btn-gold" type="button">AUTO-DEMO (90s)</button>
+      <button id="btn-doomsday" class="btn btn-danger" type="button" title="Macro: 1) set_instability 0.75, 2) jam camp, 3) inject_forged 5">
+        DOOMSDAY MACRO (3 OPS)
+      </button>
+    </div>
+  </header>
+
+  <!-- DEMO CAPTION BANNER (visible during Auto-Demo or macro feedback) -->
+  <div id="caption-bar" class="caption-bar hidden">
+    <span class="caption-tag">SCRIPT</span>
+    <span id="caption-text"></span>
+  </div>
+
+  <!-- STATS STRIP -->
+  <section class="stats-strip" aria-label="Telemetry Summary">
+    <div class="stat-box">
+      <span class="stat-label">SENT</span>
+      <span id="stat-sent" class="stat-val mono">—</span>
+    </div>
+    <div class="stat-box">
+      <span class="stat-label">LOST</span>
+      <span id="stat-lost" class="stat-val mono">—</span>
+    </div>
+    <div class="stat-box">
+      <span class="stat-label">QUARANTINED</span>
+      <span id="stat-quarantined" class="stat-val mono red">—</span>
+    </div>
+    <div class="stat-box">
+      <span class="stat-label">TIER 2 OVERHEAD</span>
+      <span id="stat-overhead" class="stat-val mono">—</span>
+    </div>
+    <div class="stat-box">
+      <span class="stat-label">T_FIRST_CRITICAL</span>
+      <span id="stat-tfirst" class="stat-val mono gold">—</span>
+    </div>
+    <div class="stat-box">
+      <span class="stat-label">SIM TIME</span>
+      <span id="stat-simtime" class="stat-val mono">—</span>
+    </div>
+  </section>
+
+  <!-- CENTRE ARENA -->
+  <main class="centre-arena">
+    <!-- LEFT: CONVENTIONAL ARQ -->
+    <section class="panel panel-arq">
+      <div class="panel-header">
+        <h2>CONVENTIONAL ARQ</h2>
+        <span id="arq-state" class="status-badge neutral">WAITING</span>
+      </div>
+
+      <div class="progress-block">
+        <div class="progress-row">
+          <span class="label-lg">PAYLOAD DELIVERY</span>
+          <span id="arq-pct" class="val-lg mono">—</span>
+        </div>
+        <div class="bar-track bar-muted">
+          <div id="arq-bar" class="bar-fill bar-fill-muted" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="metric-grid">
+        <div class="metric-cell">
+          <span class="metric-label">RETRANSMITS</span>
+          <span id="arq-retransmits" class="metric-val mono">—</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">ACKS LOST</span>
+          <span id="arq-acks-lost" class="metric-val mono">—</span>
+        </div>
+      </div>
+
+      <div id="arq-reason" class="failure-note">
+        Awaiting channel telemetry. Requires bidirectional ACK path.
+      </div>
+
+      <div class="rep-row">
+        <span class="rep-label">NAIVE REPETITION ×3</span>
+        <div class="rep-bar-wrap">
+          <div class="bar-track bar-muted bar-thin">
+            <div id="rep-bar" class="bar-fill bar-fill-muted" style="width: 0%"></div>
+          </div>
+        </div>
+        <span id="rep-pct" class="mono rep-val">—</span>
+        <span id="rep-state" class="status-badge neutral sm">—</span>
+      </div>
+    </section>
+
+    <!-- RIGHT: KIMOYO LINK -->
+    <section class="panel panel-kimoyo">
+      <div class="panel-header">
+        <h2>KIMOYO LINK</h2>
+        <span id="kimoyo-state" class="status-badge neutral">WAITING</span>
+      </div>
+
+      <div class="kimoyo-split">
+        <div class="kimoyo-left">
+          <div class="sub-block">
+            <div class="progress-row">
+              <span class="label-lg">TIER 1 — DISTRESS MESSAGE</span>
+              <span id="t1-status" class="status-badge neutral sm">PENDING</span>
+            </div>
+            <div id="t1-payload" class="payload-box mono">
+              Waiting for systematic / parity droplets...
+            </div>
+            <div class="t1-meta mono">
+              <span>PACKETS USED: <strong id="t1-packets">—</strong></span>
+              <span>FIRST DECODE: <strong id="t1-time" class="gold">—</strong></span>
+              <span>% OF SENT: <strong id="t1-pct-sent">—</strong></span>
+            </div>
+          </div>
+
+          <div class="sub-block">
+            <div class="progress-row">
+              <span class="label-lg">TIER 2 — FOUNTAIN GLYPH</span>
+              <span id="t2-pct" class="val-lg mono gold">—</span>
+            </div>
+            <div class="bar-track">
+              <div id="t2-bar" class="bar-fill bar-fill-gold" style="width: 0%"></div>
+            </div>
+            <div class="t2-meta mono">
+              <span>CHUNKS DECODED: <strong id="t2-chunks">—</strong></span>
+              <span>MODE: <strong>LT / BP PEELING</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="kimoyo-emblem">
+          <canvas id="emblem-canvas" width="256" height="256"></canvas>
+          <div id="emblem-caption" class="emblem-caption mono">64×64 GLYPH</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- BOTTOM CONSOLE -->
+  <section class="bottom-console">
+    <!-- LEFT: RF WATERFALL + SHURI'S EYE -->
+    <div class="panel panel-waterfall">
+      <div class="panel-header">
+        <h3>RF CHANNEL WATERFALL</h3>
+        <div class="wf-badges mono">
+          <span id="jam-badge" class="status-badge neutral sm">JAM: —</span>
+          <span id="beacon-badge" class="status-badge neutral sm">BCN: —</span>
+        </div>
+      </div>
+
+      <div class="channel-labels mono">
+        <span id="ch-lbl-0">CH0</span>
+        <span id="ch-lbl-1">CH1</span>
+        <span id="ch-lbl-2">CH2</span>
+        <span id="ch-lbl-3">CH3</span>
+        <span id="ch-lbl-4">CH4</span>
+      </div>
+      <canvas id="waterfall-canvas" width="520" height="190"></canvas>
+
+      <div class="shuri-box">
+        <div class="shuri-head">
+          <span class="shuri-title">SHURI'S EYE</span>
+          <span id="shuri-label" class="shuri-label mono">—</span>
+          <span id="shuri-conf" class="shuri-conf mono">—</span>
+          <span id="shuri-cm" class="shuri-cm mono">CM: —</span>
+        </div>
+        <div id="shuri-probs" class="shuri-probs mono"></div>
+      </div>
+    </div>
+
+    <!-- MIDDLE: SECURITY TICKER -->
+    <div class="panel panel-ticker">
+      <div class="panel-header">
+        <h3>SECURITY TICKER</h3>
+        <span class="ticker-qcount mono red">Q: <strong id="ticker-q-num">0</strong></span>
+      </div>
+      <div id="security-ticker" class="ticker-list mono" aria-live="polite"></div>
+    </div>
+
+    <!-- RIGHT: CONTROL DECK -->
+    <div class="panel panel-controls">
+      <div class="panel-header">
+        <h3>CONTROL DECK</h3>
+        <span id="ctrl-feedback" class="ctrl-feedback mono"></span>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-row-label">
+          <label for="slider-instability">INSTABILITY</label>
+          <span id="val-instability" class="mono">0.25</span>
+        </div>
+        <input id="slider-instability" type="range" min="0" max="1" step="0.05" value="0.25" />
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-row-label">
+          <label for="slider-bandwidth">BANDWIDTH CAP</label>
+          <span id="val-bandwidth" class="mono">100%</span>
+        </div>
+        <input id="slider-bandwidth" type="range" min="10" max="100" step="10" value="100" />
+      </div>
+
+      <div class="ctrl-group">
+        <div class="ctrl-row-label"><span>JAMMER MODE</span></div>
+        <div class="btn-grid-4">
+          <button class="btn btn-jam active" data-jam="off" type="button">OFF</button>
+          <button class="btn btn-jam" data-jam="sweep" type="button">SWEEP</button>
+          <button class="btn btn-jam" data-jam="camp" type="button">CAMP</button>
+          <button class="btn btn-jam" data-jam="follow" type="button">FOLLOW</button>
+        </div>
+      </div>
+
+      <div class="btn-grid-2">
+        <button id="btn-forged" class="btn btn-danger-outline" type="button">INJECT FORGED (5)</button>
+        <button id="btn-leak" class="btn btn-warn-outline" type="button">LEAK KEY</button>
+        <button id="btn-rotate" class="btn btn-gold-outline" type="button">ROTATE EPOCH</button>
+        <button id="btn-beacon" class="btn" type="button">KILL BEACON</button>
+        <button id="btn-add-node" class="btn" type="button">ADD NODE</button>
+        <button id="btn-reroll" class="btn" type="button">REROLL SEED</button>
+      </div>
+
+      <div class="retrain-row">
+        <input id="retrain-input" class="input-mono" type="text" value="burst_spoof" maxlength="32" aria-label="New attack class name" />
+        <button id="btn-retrain" class="btn" type="button">RETRAIN</button>
+      </div>
+
+      <div class="btn-grid-2">
+        <button id="btn-reset" class="btn" type="button">RESET DEFAULTS</button>
+        <button id="btn-clear-log" class="btn" type="button">CLEAR LOG</button>
+      </div>
+    </div>
+  </section>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
