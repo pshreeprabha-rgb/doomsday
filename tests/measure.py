@@ -15,7 +15,7 @@ import statistics
 from pathlib import Path
 from typing import Any
 
-from server.baseline import ARQBaseline, RepetitionX3Baseline
+from server.baseline import ARQBaseline, RepetitionX3Baseline, SelectiveRepeatARQBaseline
 from server.channel import GilbertElliottChannel
 from server.codec import (
     DEFAULT_DISTRESS_PAYLOAD,
@@ -48,6 +48,8 @@ def run_measurements(num_seeds: int = 50, instability: float = 0.6) -> dict[str,
     t2_overheads: list[float] = []
     arq_stalled = 0
     arq_delivered_pcts: list[float] = []
+    sr_arq_stalled = 0
+    sr_arq_delivered_pcts: list[float] = []
     rep_stalled = 0
     rep_delivered_pcts: list[float] = []
 
@@ -55,6 +57,13 @@ def run_measurements(num_seeds: int = 50, instability: float = 0.6) -> dict[str,
         seed = 5000 + i
         ch = GilbertElliottChannel(seed=seed)
         ch.set_instability(instability)
+        # Separate same-seed channels so baselines never perturb Kimoyo Link's RNG draws.
+        ch_arq = GilbertElliottChannel(seed=seed)
+        ch_arq.set_instability(instability)
+        ch_sr = GilbertElliottChannel(seed=seed)
+        ch_sr.set_instability(instability)
+        ch_rep = GilbertElliottChannel(seed=seed)
+        ch_rep.set_instability(instability)
         crypto = KimoyoCrypto(seed=seed)
         hopper = FrequencyHopper(crypto.k_hop, seed=seed)
         t1_enc = Tier1Codec(DEFAULT_DISTRESS_PAYLOAD)
@@ -65,6 +74,7 @@ def run_measurements(num_seeds: int = 50, instability: float = 0.6) -> dict[str,
 
         baseline_frames = t1_enc.k + t2_enc.k
         arq = ARQBaseline(total_frames=baseline_frames, stall_threshold_s=4.0)
+        sr_arq = SelectiveRepeatARQBaseline(total_frames=baseline_frames, window_size=4, stall_threshold_s=4.0)
         rep = RepetitionX3Baseline(total_frames=baseline_frames)
 
         did = 1
@@ -104,8 +114,12 @@ def run_measurements(num_seeds: int = 50, instability: float = 0.6) -> dict[str,
                     t2_dec.receive(d)
 
             base_lane = hopper.last_channel
-            arq.step(dt, sim_time, ch, base_lane)
-            rep.step(ch, base_lane)
+            ch_arq.advance_tick()
+            ch_sr.advance_tick()
+            ch_rep.advance_tick()
+            arq.step(dt, sim_time, ch_arq, base_lane)
+            sr_arq.step(dt, sim_time, ch_sr, base_lane)
+            rep.step(ch_rep, base_lane, elapsed_s=sim_time)
             if t1_dec.done and t2_dec.done and _tick >= 120:
                 break
 
@@ -114,6 +128,9 @@ def run_measurements(num_seeds: int = 50, instability: float = 0.6) -> dict[str,
         if arq.stalled:
             arq_stalled += 1
         arq_delivered_pcts.append(arq.delivered_pct)
+        if sr_arq.stalled:
+            sr_arq_stalled += 1
+        sr_arq_delivered_pcts.append(sr_arq.delivered_pct)
         if rep.stalled:
             rep_stalled += 1
         rep_delivered_pcts.append(rep.delivered_pct)
@@ -149,6 +166,8 @@ def run_measurements(num_seeds: int = 50, instability: float = 0.6) -> dict[str,
         "tier2_overhead_pct_median": round(statistics.median(t2_overheads), 1) if t2_overheads else None,
         "arq_stall_rate_pct": round(100.0 * arq_stalled / num_seeds, 1),
         "arq_delivered_pct_median": round(statistics.median(arq_delivered_pcts), 1),
+        "selective_repeat_stall_rate_pct": round(100.0 * sr_arq_stalled / num_seeds, 1),
+        "selective_repeat_delivered_pct_median": round(statistics.median(sr_arq_delivered_pcts), 1),
         "repetition_x3_gap_rate_pct": round(100.0 * rep_stalled / num_seeds, 1),
         "repetition_x3_delivered_pct_median": round(statistics.median(rep_delivered_pcts), 1),
         "security": {
@@ -176,8 +195,10 @@ def print_table(r: dict[str, Any]) -> None:
     print(f"{'t_first_critical_ms (median)':<38} {str(r['t_first_critical_ms_median']):>22}")
     print(f"{'t_first_critical_ms (p95)':<38} {str(r['t_first_critical_ms_p95']):>22}")
     print(f"{'Tier 2 LT overhead % (median)':<38} {str(r['tier2_overhead_pct_median']):>22}")
-    print(f"{'ARQ stall rate %':<38} {str(r['arq_stall_rate_pct']):>22}")
-    print(f"{'ARQ delivered % (median)':<38} {str(r['arq_delivered_pct_median']):>22}")
+    print(f"{'Stop-and-wait ARQ stall rate %':<38} {str(r['arq_stall_rate_pct']):>22}")
+    print(f"{'Stop-and-wait ARQ delivered % (med)':<38} {str(r['arq_delivered_pct_median']):>22}")
+    print(f"{'Selective-repeat ARQ stall rate %':<38} {str(r['selective_repeat_stall_rate_pct']):>22}")
+    print(f"{'Selective-repeat ARQ delivered %':<38} {str(r['selective_repeat_delivered_pct_median']):>22}")
     print(f"{'Repetition x3 gap/stall rate %':<38} {str(r['repetition_x3_gap_rate_pct']):>22}")
     print(f"{'Repetition x3 delivered % (median)':<38} {str(r['repetition_x3_delivered_pct_median']):>22}")
     sec = r["security"]

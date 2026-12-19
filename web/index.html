@@ -36,6 +36,10 @@
         <span class="meta-label">NODES</span>
         <span id="nodes-value" class="meta-val mono">—</span>
       </div>
+      <div class="meta-cell">
+        <span class="meta-label">JAM</span>
+        <span id="top-jam-badge" class="status-badge neutral sm">—</span>
+      </div>
     </div>
 
     <div class="top-actions">
@@ -85,8 +89,12 @@
     <!-- LEFT: CONVENTIONAL ARQ -->
     <section class="panel panel-arq">
       <div class="panel-header">
-        <h2>CONVENTIONAL ARQ</h2>
-        <span id="arq-state" class="status-badge neutral">WAITING</span>
+        <h2 title="Stop-and-wait ARQ: STALLED = no newly ACKed frame for >= 4.0 s of simulated time (45 s horizon in tests/measure.py).">STOP-AND-WAIT ARQ</h2>
+        <span id="arq-state" class="status-badge neutral" title="STALLED when time since last ACKed frame >= 4.0 s">WAITING</span>
+      </div>
+
+      <div id="race-line" class="race-line mono">
+        RACE: waiting for Tier 1 decode vs stop-and-wait ARQ...
       </div>
 
       <div class="progress-block">
@@ -114,7 +122,18 @@
         Awaiting channel telemetry. Requires bidirectional ACK path.
       </div>
 
-      <div class="rep-row">
+      <div class="rep-row" title="Selective-repeat ARQ (window=4): STALLED when no frame in the window is newly ACKed for >= 4.0 s of simulated time (45 s horizon in measure.py).">
+        <span class="rep-label">SELECTIVE-REPEAT ARQ (W=4)</span>
+        <div class="rep-bar-wrap">
+          <div class="bar-track bar-muted bar-thin">
+            <div id="sr-bar" class="bar-fill bar-fill-muted" style="width: 0%"></div>
+          </div>
+        </div>
+        <span id="sr-pct" class="mono rep-val">—</span>
+        <span id="sr-state" class="status-badge neutral sm">—</span>
+      </div>
+
+      <div class="rep-row" title="Naive repetition x3: GAPS/STALLED when all 3 copies of at least one frame are lost (permanent unrecoverable gap; 45 s horizon in measure.py).">
         <span class="rep-label">NAIVE REPETITION ×3</span>
         <div class="rep-bar-wrap">
           <div class="bar-track bar-muted bar-thin">
@@ -185,6 +204,12 @@
         </div>
       </div>
 
+      <div id="relay-path-bar" class="relay-path-bar mono">
+        PATH: SRC-0 → DST-0
+      </div>
+
+      <div id="jam-evade-bar" class="jam-evade-bar mono hidden"></div>
+
       <div class="channel-labels mono">
         <span id="ch-lbl-0">CH0</span>
         <span id="ch-lbl-1">CH1</span>
@@ -193,6 +218,14 @@
         <span id="ch-lbl-4">CH4</span>
       </div>
       <canvas id="waterfall-canvas" width="520" height="190"></canvas>
+
+      <div class="wf-legend mono" aria-label="Waterfall legend">
+        <span><i class="leg-swatch leg-ok"></i>ACCEPTED</span>
+        <span><i class="leg-swatch leg-loss"></i>LOSS</span>
+        <span><i class="leg-swatch leg-jam"></i>JAMMED</span>
+        <span><i class="leg-swatch leg-active"></i>ACTIVE</span>
+        <span><i class="leg-swatch leg-blk"></i>BLACKLISTED</span>
+      </div>
 
       <div class="shuri-box">
         <div class="shuri-head">
@@ -253,7 +286,9 @@
         <button id="btn-rotate" class="btn btn-gold-outline" type="button">ROTATE EPOCH</button>
         <button id="btn-beacon" class="btn" type="button">KILL BEACON</button>
         <button id="btn-add-node" class="btn" type="button">ADD NODE</button>
+        <button id="btn-direct-link" class="btn" type="button">CUT DIRECT LINK</button>
         <button id="btn-reroll" class="btn" type="button">REROLL SEED</button>
+        <button id="btn-restore-ml" class="btn" type="button">RESTORE BASELINE</button>
       </div>
 
       <div class="retrain-row">
@@ -264,6 +299,19 @@
       <div class="btn-grid-2">
         <button id="btn-reset" class="btn" type="button">RESET DEFAULTS</button>
         <button id="btn-clear-log" class="btn" type="button">CLEAR LOG</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- MEASURED RESULTS PANEL (reads tests/measure_results.json via /api/measure) -->
+  <section class="results-strip">
+    <div class="panel panel-results">
+      <div class="panel-header">
+        <h3>MEASURED BENCHMARK RESULTS (50 SEEDS @ 0.6 INSTABILITY)</h3>
+        <button id="btn-refresh-results" class="btn" type="button">REFRESH RESULTS</button>
+      </div>
+      <div id="results-grid" class="results-grid mono">
+        Loading tests/measure_results.json...
       </div>
     </div>
   </section>

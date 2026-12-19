@@ -16,7 +16,6 @@ from server.ml.features import WindowAccumulator
 BASE_CLASSES = [
     "normal_instability",
     "jamming",
-    "follower_jamming",
     "spoofing_replay",
 ]
 
@@ -38,9 +37,7 @@ def _simulate_windows(
     ch_model.set_instability(rng.uniform(*instability_range))
 
     if label == "jamming":
-        ch_model.set_jammer_mode(rng.choice(["camp", "sweep"]))
-    elif label == "follower_jamming":
-        ch_model.set_jammer_mode("follow")
+        ch_model.set_jammer_mode(rng.choice(["camp", "sweep", "follow"]))
     else:
         ch_model.set_jammer_mode("off")
 

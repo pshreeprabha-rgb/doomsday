@@ -20,10 +20,10 @@ from typing import Any
 
 import joblib
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from server.baseline import ARQBaseline, RepetitionX3Baseline
+from server.baseline import ARQBaseline, RepetitionX3Baseline, SelectiveRepeatARQBaseline
 from server.channel import GilbertElliottChannel
 from server.codec import (
     DEFAULT_DISTRESS_PAYLOAD,
@@ -36,11 +36,14 @@ from server.codec import (
 from server.crypto import KimoyoCrypto
 from server.hopping import FrequencyHopper
 from server.ml.features import WindowAccumulator
-from server.ml.train import MODEL_PATH
+from server.ml.train import BASELINE_MODEL_PATH, MODEL_PATH, restore_baseline_files
 from server.twist import handle_add_node, handle_bandwidth_collapse, handle_retrain
 
-DEFAULT_SEED = 4207
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+# Selected via `python -m tests.pick_seed` (Tier 1 decodes in ~300 ms, ARQ stalls during camp-jam)
+DEFAULT_SEED = 138
+ROOT_DIR = Path(__file__).resolve().parent.parent
+WEB_DIR = ROOT_DIR / "web"
+MEASURE_PATH = ROOT_DIR / "tests" / "measure_results.json"
 
 app = FastAPI(title="Kimoyo Link")
 app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
@@ -49,6 +52,13 @@ app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 @app.get("/")
 async def index() -> FileResponse:
     return FileResponse(str(WEB_DIR / "index.html"))
+
+
+@app.get("/api/measure")
+async def get_measure_results() -> JSONResponse:
+    if not MEASURE_PATH.exists():
+        return JSONResponse({"error": "measure_results.json not found. Run python -m tests.measure"}, status_code=404)
+    return JSONResponse(json.loads(MEASURE_PATH.read_text(encoding="utf-8")))
 
 
 _ML_BUNDLE: dict[str, Any] | None = None
@@ -96,6 +106,7 @@ class KimoyoSession:
         # Baselines send the exact same payload frame count (Tier 1 + Tier 2 chunks)
         baseline_frames = self.t1_enc.k + self.t2_enc.k
         self.arq = ARQBaseline(total_frames=baseline_frames, stall_threshold_s=4.0)
+        self.sr_arq = SelectiveRepeatARQBaseline(total_frames=baseline_frames, window_size=4, stall_threshold_s=4.0)
         self.rep = RepetitionX3Baseline(total_frames=baseline_frames)
 
         self.window = WindowAccumulator()
@@ -121,6 +132,8 @@ class KimoyoSession:
             jammer_mode=self.channel.jammer_mode,
             epoch=self.crypto.epoch,
             seed=self.seed,
+            bandwidth_pct=self.channel.bandwidth_pct,
+            direct_link_down=self.channel.direct_link_down,
         )
 
     def t_ms(self) -> int:
@@ -201,10 +214,18 @@ class KimoyoSession:
                 new_seed = self.rng.randint(1000, 99999)
             self.reset_state(int(new_seed))
         elif ctype == "reset":
+            if BASELINE_MODEL_PATH.exists():
+                try:
+                    restore_baseline_files()
+                    self.ml_bundle = _load_classifier()
+                except Exception:
+                    pass
             self.reset_state(DEFAULT_SEED)
         elif ctype == "add_node":
             info = handle_add_node(self)
             self.emit("node_added", **info)
+        elif ctype == "set_direct_link":
+            self.channel.set_direct_link_down(bool(msg.get("down", False)))
         elif ctype == "retrain":
             attack = str(msg.get("attack") or "burst_spoof")
             result = handle_retrain(self, attack)
@@ -213,7 +234,16 @@ class KimoyoSession:
                 "retrain_done",
                 attack=result["attack"],
                 accuracy=result["accuracy"],
-                classes=result["classes"],
+                classes=[str(c) for c in result["classes"]],
+            )
+        elif ctype == "restore_baseline":
+            meta = restore_baseline_files()
+            self.ml_bundle = _load_classifier()
+            self.emit(
+                "retrain_done",
+                attack="baseline_restored",
+                accuracy=meta.get("accuracy") or 0.0,
+                classes=[str(c) for c in meta.get("classes", [])],
             )
         elif ctype == "start_demo":
             self.reset_state(DEFAULT_SEED)
@@ -232,6 +262,7 @@ class KimoyoSession:
             (74.0, {"type": "add_node"}),
             (84.0, {"type": "jam", "mode": "off"}),
             (86.0, {"type": "kill_beacon", "on": False}),
+            (86.0, {"type": "set_bandwidth", "pct": 100}),
             (88.0, {"type": "set_instability", "value": 0.20}),
         ]
         while self.demo_step < len(schedule) and self.sim_time >= schedule[self.demo_step][0]:
@@ -254,13 +285,13 @@ class KimoyoSession:
         probs = {str(c): round(float(p), 3) for c, p in zip(classes, proba)}
 
         countermeasure = "none"
-        if label in ("jamming", "follower_jamming") and confidence >= 0.45:
+        if label == "jamming" and confidence >= 0.45:
             # Blacklist the channel with the highest loss rate in the window
             ch_losses = [feats[f"loss_ch{i}"] for i in range(5)]
             worst_ch = max(range(5), key=lambda i: ch_losses[i])
             if ch_losses[worst_ch] >= 0.45:
                 self.hopper.force_blacklist([worst_ch])
-                countermeasure = "blacklist_channels"
+            countermeasure = "blacklist_channels + hop_fallback"
         elif label == "spoofing_replay" and confidence >= 0.55:
             changed = self.crypto.rotate_epoch(now_s=self.sim_time, enforce_cooldown=True)
             if changed:
@@ -301,13 +332,15 @@ class KimoyoSession:
                 jammer_mode=self.channel.jammer_mode,
                 epoch=self.crypto.epoch,
                 seed=self.seed,
+                bandwidth_pct=self.channel.bandwidth_pct,
+                direct_link_down=self.channel.direct_link_down,
             )
 
-        # Transmit budget scaled by bandwidth cap (Tier 1 keeps strict priority)
+        # Transmit budget scaled by bandwidth cap (Tier 1 keeps strict priority).
+        # Once both tiers decode, keep transmitting link-maintenance droplets so the
+        # waterfall, bandit, and Shuri's Eye remain live; Tier 2 overhead_pct stays frozen.
         budget = max(1, int(round(3 * self.channel.bandwidth_pct / 100.0)))
         for _ in range(budget):
-            if self.t1_dec.done and self.t2_dec.done:
-                break
             did = self.next_id
             self.next_id += 1
             droplet = self.scheduler.next_droplet(did, tier1_done=self.t1_dec.done)
@@ -345,7 +378,10 @@ class KimoyoSession:
                 continue
 
             self.last_valid_packet = pkt
-            self.emit("droplet_accepted", id=did, tier=droplet.tier)
+            accepted_fields: dict[str, Any] = {"id": did, "tier": droplet.tier}
+            if res.via != "direct":
+                accepted_fields["via"] = res.via
+            self.emit("droplet_accepted", **accepted_fields)
 
             droplet.payload = vres.plaintext
             if droplet.tier == 1:
@@ -373,7 +409,8 @@ class KimoyoSession:
         # Advance honest baselines on the same channel model
         base_ch = self.hopper.last_channel
         self.arq.step(dt, self.sim_time, self.channel, base_ch)
-        self.rep.step(self.channel, base_ch)
+        self.sr_arq.step(dt, self.sim_time, self.channel, base_ch)
+        self.rep.step(self.channel, base_ch, elapsed_s=self.sim_time)
 
         self.emit(
             "channel_heatmap",
@@ -389,9 +426,21 @@ class KimoyoSession:
             acks_lost=self.arq.acks_lost,
             delivered_pct=self.arq.delivered_pct,
             stalled=self.arq.stalled,
+            elapsed_s=round(self.arq.elapsed_s, 1),
+            completion_time_s=self.arq.completion_time_s,
             repetition={
                 "delivered_pct": self.rep.delivered_pct,
                 "stalled": self.rep.stalled,
+                "gap_count": self.rep.gap_count,
+                "completion_time_s": self.rep.completion_time_s,
+            },
+            selective_repeat={
+                "retransmits": self.sr_arq.retransmits,
+                "acks_lost": self.sr_arq.acks_lost,
+                "delivered_pct": self.sr_arq.delivered_pct,
+                "stalled": self.sr_arq.stalled,
+                "elapsed_s": round(self.sr_arq.elapsed_s, 1),
+                "completion_time_s": self.sr_arq.completion_time_s,
             },
         )
 

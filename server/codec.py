@@ -258,9 +258,12 @@ class Tier2LTDecoder:
         self.packets_received = 0
         self.decoded_count = 0
         self.boost_low_degree = False
+        self._frozen_overhead_pct: float | None = None
 
     def receive(self, droplet: Droplet) -> bool:
         """Feed an authenticated Tier 2 droplet. Returns True if newly decoded count increased."""
+        if self.done:
+            return False
         before = self.decoded_count
         self.packets_received += 1
         nbrs = set(
@@ -273,6 +276,11 @@ class Tier2LTDecoder:
         )
         self.ripple.append((nbrs, droplet.payload))
         self._peel()
+        if self.done and self._frozen_overhead_pct is None:
+            self._frozen_overhead_pct = round(
+                max(0.0, (self.packets_received / float(self.k) - 1.0) * 100.0),
+                1,
+            )
         return self.decoded_count > before
 
     def _peel(self) -> None:
@@ -308,10 +316,12 @@ class Tier2LTDecoder:
 
     @property
     def overhead_pct(self) -> float:
+        if self._frozen_overhead_pct is not None:
+            return self._frozen_overhead_pct
         if self.decoded_count == 0:
             return 0.0
         return round(
-            max(0.0, (self.packets_received - self.decoded_count) / self.decoded_count * 100.0),
+            max(0.0, (self.packets_received / float(self.k) - 1.0) * 100.0),
             1,
         )
 

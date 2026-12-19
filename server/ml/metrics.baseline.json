@@ -1,0 +1,28 @@
+{
+  "accuracy": 1.0,
+  "classes": [
+    "jamming",
+    "normal_instability",
+    "spoofing_replay"
+  ],
+  "confusion_matrix": [
+    [
+      40,
+      0,
+      0
+    ],
+    [
+      0,
+      40,
+      0
+    ],
+    [
+      0,
+      0,
+      40
+    ]
+  ],
+  "n_train": 240,
+  "n_test_heldout_ranges": 120,
+  "note": "Evaluated on held-out seeds AND shifted instability/forgery parameter ranges."
+}

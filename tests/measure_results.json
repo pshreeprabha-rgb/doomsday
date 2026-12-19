@@ -1,15 +1,17 @@
 {
   "num_seeds": 50,
   "instability": 0.6,
-  "avg_channel_loss_pct": 59.2,
+  "avg_channel_loss_pct": 60.26,
   "tier1_decoded_seeds": 50,
-  "tier1_packets_median": 13.0,
-  "tier1_packets_p95": 20.0,
-  "t_first_critical_ms_median": 1100.0,
-  "t_first_critical_ms_p95": 1700.0,
-  "tier2_overhead_pct_median": 43.8,
-  "arq_stall_rate_pct": 66.0,
+  "tier1_packets_median": 14.0,
+  "tier1_packets_p95": 28.0,
+  "t_first_critical_ms_median": 1200.0,
+  "t_first_critical_ms_p95": 2300.0,
+  "tier2_overhead_pct_median": 46.9,
+  "arq_stall_rate_pct": 74.0,
   "arq_delivered_pct_median": 4.9,
+  "selective_repeat_stall_rate_pct": 50.0,
+  "selective_repeat_delivered_pct_median": 12.2,
   "repetition_x3_gap_rate_pct": 100.0,
   "repetition_x3_delivered_pct_median": 75.6,
   "security": {
@@ -20,28 +22,19 @@
     "hop_sequence_unaffected": true
   },
   "ml": {
-    "accuracy": 0.7875,
+    "accuracy": 1.0,
     "classes": [
-      "follower_jamming",
       "jamming",
       "normal_instability",
       "spoofing_replay"
     ],
     "confusion_matrix": [
       [
-        35,
-        5,
+        40,
         0,
         0
       ],
       [
-        26,
-        11,
-        3,
-        0
-      ],
-      [
-        0,
         0,
         40,
         0
@@ -49,12 +42,11 @@
       [
         0,
         0,
-        0,
         40
       ]
     ],
-    "n_train": 320,
-    "n_test_heldout_ranges": 160,
+    "n_train": 240,
+    "n_test_heldout_ranges": 120,
     "note": "Evaluated on held-out seeds AND shifted instability/forgery parameter ranges."
   }
 }

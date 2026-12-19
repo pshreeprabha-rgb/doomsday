@@ -29,6 +29,9 @@
     epoch: $("epoch-value"),
     seed: $("seed-value"),
     nodes: $("nodes-value"),
+    topJamBadge: $("top-jam-badge"),
+    relayPathBar: $("relay-path-bar"),
+    jamEvadeBar: $("jam-evade-bar"),
     captionBar: $("caption-bar"),
     captionText: $("caption-text"),
     statSent: $("stat-sent"),
@@ -38,14 +41,20 @@
     statTFirst: $("stat-tfirst"),
     statSimTime: $("stat-simtime"),
     arqState: $("arq-state"),
+    raceLine: $("race-line"),
     arqPct: $("arq-pct"),
     arqBar: $("arq-bar"),
     arqRetrans: $("arq-retransmits"),
     arqAcksLost: $("arq-acks-lost"),
     arqReason: $("arq-reason"),
+    srBar: $("sr-bar"),
+    srPct: $("sr-pct"),
+    srState: $("sr-state"),
     repBar: $("rep-bar"),
     repPct: $("rep-pct"),
     repState: $("rep-state"),
+    resultsGrid: $("results-grid"),
+    btnRefreshResults: $("btn-refresh-results"),
     kimoyoState: $("kimoyo-state"),
     t1Status: $("t1-status"),
     t1Payload: $("t1-payload"),
@@ -76,7 +85,9 @@
     btnRotate: $("btn-rotate"),
     btnBeacon: $("btn-beacon"),
     btnAddNode: $("btn-add-node"),
+    btnDirectLink: $("btn-direct-link"),
     btnReroll: $("btn-reroll"),
+    btnRestoreMl: $("btn-restore-ml"),
     btnRetrain: $("btn-retrain"),
     retrainInput: $("retrain-input"),
     btnReset: $("btn-reset"),
@@ -93,6 +104,9 @@
   let reconnectTimer = null;
   let connected = false;
   let beaconKilled = false;
+  let directLinkDown = false;
+  let relayLoggedOnce = false;
+  let relayPath = ["SRC-0", "DST-0"];
   let leakConfirmTimer = null;
   let demoActive = false;
   let demoUrlStarted = false;
@@ -103,7 +117,11 @@
   let currentJamMode = "off";
   let currentBeaconOk = true;
   let tier1Decoded = false;
+  let tFirstCriticalMs = null;
+  let lastArqSummary = "waiting";
   let nodesCount = 2;
+  let draggingInstab = false;
+  let draggingBw = false;
 
   // Waterfall event buffer for the current scroll row
   const chRowEvents = [
@@ -173,9 +191,45 @@
     el.beaconBadge.textContent = "BCN: —";
   }
 
+  function updateRaceLine() {
+    const kPart =
+      tFirstCriticalMs != null
+        ? `Kimoyo Tier 1 at ${tFirstCriticalMs} ms`
+        : "Kimoyo Tier 1 pending";
+    el.raceLine.textContent = `RACE: ${kPart} vs stop-and-wait ARQ ${lastArqSummary}`;
+  }
+
+  function updateJamEvadeBanner() {
+    if (currentJamMode !== "off" && blacklisted.size > 0) {
+      const chans = Array.from(blacklisted).sort().map((c) => `CH${c}`).join(", ");
+      el.jamEvadeBar.textContent = `jammer still active (${currentJamMode.toUpperCase()}); routing around ${chans}`;
+      el.jamEvadeBar.classList.remove("hidden");
+    } else if (currentJamMode !== "off") {
+      el.jamEvadeBar.textContent = `jammer active (${currentJamMode.toUpperCase()})`;
+      el.jamEvadeBar.classList.remove("hidden");
+    } else {
+      el.jamEvadeBar.classList.add("hidden");
+      el.jamEvadeBar.textContent = "";
+    }
+  }
+
+  function updateRelayPathBar(viaRelayActive) {
+    el.relayPathBar.textContent = `PATH: ${relayPath.join(" → ")}${directLinkDown ? " [DIRECT DOWN]" : ""}`;
+    el.relayPathBar.classList.toggle("relay-active", relayPath.length > 2 || viaRelayActive);
+  }
+
   function resetLocalRunState() {
     quarantinedCount = 0;
     tier1Decoded = false;
+    tFirstCriticalMs = null;
+    lastArqSummary = "waiting";
+    directLinkDown = false;
+    relayLoggedOnce = false;
+    relayPath = ["SRC-0", "DST-0"];
+    if (el.btnDirectLink) el.btnDirectLink.textContent = "CUT DIRECT LINK";
+    updateRelayPathBar(false);
+    updateJamEvadeBanner();
+    updateRaceLine();
     activeChannel = -1;
     blacklisted = new Set();
     wfRows = [];
@@ -286,6 +340,25 @@
         currentJamMode = ev.jammer_mode;
         el.jamBadge.textContent = `JAM: ${String(ev.jammer_mode).toUpperCase()}`;
         el.jamBadge.className = `status-badge sm ${ev.jammer_mode === "off" ? "ok" : "bad"}`;
+        el.topJamBadge.textContent = String(ev.jammer_mode).toUpperCase();
+        el.topJamBadge.className = `status-badge sm ${ev.jammer_mode === "off" ? "ok" : "bad"}`;
+        if (typeof ev.direct_link_down === "boolean") {
+          directLinkDown = ev.direct_link_down;
+          if (el.btnDirectLink) {
+            el.btnDirectLink.textContent = directLinkDown ? "RESTORE DIRECT" : "CUT DIRECT LINK";
+          }
+          updateRelayPathBar(false);
+        }
+        updateJamEvadeBanner();
+        // Sync sliders to backend state unless the user is actively dragging
+        if (!draggingInstab && typeof ev.instability === "number") {
+          el.sliderInstab.value = String(ev.instability);
+          el.valInstab.textContent = Number(ev.instability).toFixed(2);
+        }
+        if (!draggingBw && typeof ev.bandwidth_pct === "number") {
+          el.sliderBw.value = String(ev.bandwidth_pct);
+          el.valBw.textContent = `${ev.bandwidth_pct}%`;
+        }
         // Sync jam button highlight
         document.querySelectorAll(".btn-jam").forEach((b) => {
           b.classList.toggle("active", b.dataset.jam === ev.jammer_mode);
@@ -322,6 +395,13 @@
         if (activeChannel >= 0 && activeChannel < 5) {
           chRowEvents[activeChannel].accepted += 1;
         }
+        if (ev.via) {
+          updateRelayPathBar(true);
+          if (!relayLoggedOnce) {
+            relayLoggedOnce = true;
+            addTicker("epoch", tMs, `RELAY ACTIVE: droplets delivered via ${ev.via}`);
+          }
+        }
         break;
 
       case "droplet_quarantined":
@@ -355,6 +435,8 @@
         el.t1Packets.textContent = String(ev.packets_used);
         el.t1PctSent.textContent = `${Number(ev.pct_of_sent).toFixed(1)}%`;
         el.t1Time.textContent = `${tMs} ms`;
+        tFirstCriticalMs = tMs;
+        updateRaceLine();
         addTicker("ok", tMs, `TIER 1 DECODED (${ev.packets_used} pkts)`);
         break;
       }
@@ -385,45 +467,71 @@
         beaconKilled = !currentBeaconOk;
         el.btnBeacon.textContent = beaconKilled ? "RESTORE BEACON" : "KILL BEACON";
         updateChannelLabels();
+        updateJamEvadeBanner();
         break;
 
       case "baseline_stats": {
         const pct = Number(ev.delivered_pct || 0);
+        const elapsedStr = ev.elapsed_s != null ? `${Number(ev.elapsed_s).toFixed(1)}s` : "";
+        const doneStr = ev.completion_time_s != null ? `${Number(ev.completion_time_s).toFixed(1)}s` : elapsedStr;
         el.arqPct.textContent = `${pct.toFixed(1)}%`;
         el.arqBar.style.width = `${Math.min(100, pct)}%`;
         el.arqRetrans.textContent = String(ev.retransmits);
         el.arqAcksLost.textContent = String(ev.acks_lost);
 
         if (ev.stalled) {
-          el.arqState.textContent = "STALLED";
+          el.arqState.textContent = elapsedStr ? `STALLED @ ${elapsedStr}` : "STALLED";
           el.arqState.className = "status-badge bad";
+          lastArqSummary = elapsedStr ? `stalled @ ${elapsedStr}` : "stalled";
           el.arqReason.classList.add("stalled");
           el.arqReason.textContent =
             !currentBeaconOk
               ? "Return beacon lost — ACKs cannot reach sender. Backoff maxed out."
               : `ACKs starved by channel loss (${ev.acks_lost} lost). Retransmitting with exponential backoff.`;
         } else if (pct >= 100) {
-          el.arqState.textContent = "COMPLETE";
+          el.arqState.textContent = doneStr ? `DONE @ ${doneStr}` : "COMPLETE";
           el.arqState.className = "status-badge ok";
+          lastArqSummary = doneStr ? `finished at ${doneStr}` : "finished";
           el.arqReason.classList.remove("stalled");
-          el.arqReason.textContent = "All ARQ frames acknowledged.";
+          el.arqReason.textContent = `All stop-and-wait ARQ frames acknowledged${doneStr ? ` in ${doneStr}` : ""}.`;
         } else if (Number(ev.retransmits) > 0) {
-          el.arqState.textContent = "DEGRADED";
+          el.arqState.textContent = elapsedStr ? `DEGRADED (${elapsedStr})` : "DEGRADED";
           el.arqState.className = "status-badge warn";
+          lastArqSummary = `degraded (${pct.toFixed(1)}% @ ${elapsedStr || "live"})`;
           el.arqReason.classList.remove("stalled");
           el.arqReason.textContent = `Experiencing retransmits (${ev.retransmits}) and ACK loss (${ev.acks_lost}).`;
         } else {
           el.arqState.textContent = "ACTIVE";
           el.arqState.className = "status-badge ok";
+          lastArqSummary = `active (${pct.toFixed(1)}%)`;
           el.arqReason.classList.remove("stalled");
-          el.arqReason.textContent = "Bidirectional ARQ path healthy.";
+          el.arqReason.textContent = "Bidirectional stop-and-wait ARQ path healthy.";
+        }
+        updateRaceLine();
+
+        if (ev.selective_repeat && typeof ev.selective_repeat === "object") {
+          const sr = ev.selective_repeat;
+          const spct = Number(sr.delivered_pct || 0);
+          const sTime = sr.completion_time_s != null
+            ? `${Number(sr.completion_time_s).toFixed(1)}s`
+            : sr.elapsed_s != null ? `${Number(sr.elapsed_s).toFixed(1)}s` : "";
+          el.srPct.textContent = `${spct.toFixed(1)}%`;
+          el.srBar.style.width = `${Math.min(100, spct)}%`;
+          el.srState.textContent = sr.stalled
+            ? `STALLED${sTime ? " " + sTime : ""}`
+            : spct >= 100 ? `DONE${sTime ? " " + sTime : ""}` : "ACTIVE";
+          el.srState.className = `status-badge sm ${sr.stalled ? "bad" : spct >= 100 ? "ok" : "warn"}`;
         }
 
         if (ev.repetition && typeof ev.repetition === "object") {
           const rpct = Number(ev.repetition.delivered_pct || 0);
+          const rGaps = Number(ev.repetition.gap_count || 0);
+          const rTime = ev.repetition.completion_time_s != null ? ` ${Number(ev.repetition.completion_time_s).toFixed(1)}s` : "";
           el.repPct.textContent = `${rpct.toFixed(1)}%`;
           el.repBar.style.width = `${Math.min(100, rpct)}%`;
-          el.repState.textContent = ev.repetition.stalled ? "STALLED" : rpct >= 100 ? "DONE" : "ACTIVE";
+          el.repState.textContent = ev.repetition.stalled
+            ? `GAPS (${rGaps})`
+            : rpct >= 100 ? `DONE${rTime}` : "ACTIVE";
           el.repState.className = `status-badge sm ${ev.repetition.stalled ? "bad" : rpct >= 100 ? "ok" : "warn"}`;
         }
         break;
@@ -450,12 +558,18 @@
         break;
 
       case "node_added":
-        nodesCount = Array.isArray(ev.relay_path) ? ev.relay_path.length : nodesCount + 1;
+        if (Array.isArray(ev.relay_path)) {
+          relayPath = ev.relay_path;
+          nodesCount = ev.relay_path.length;
+        } else {
+          nodesCount += 1;
+        }
         el.nodes.textContent = String(nodesCount);
+        updateRelayPathBar(false);
         addTicker(
           "epoch",
           tMs,
-          `NODE ADDED ${ev.node_id} path=${Array.isArray(ev.relay_path) ? ev.relay_path.join("->") : ""}`
+          `NODE ADDED ${ev.node_id} path=${relayPath.join("->")}`
         );
         break;
 
@@ -683,12 +797,18 @@
   }
 
   // Bind controls
+  el.sliderInstab.addEventListener("pointerdown", () => { draggingInstab = true; });
+  el.sliderInstab.addEventListener("pointerup", () => { draggingInstab = false; });
+  el.sliderInstab.addEventListener("pointercancel", () => { draggingInstab = false; });
   el.sliderInstab.addEventListener("input", () => {
     const v = Number(el.sliderInstab.value);
     el.valInstab.textContent = v.toFixed(2);
     sendControl({ type: "set_instability", value: v });
   });
 
+  el.sliderBw.addEventListener("pointerdown", () => { draggingBw = true; });
+  el.sliderBw.addEventListener("pointerup", () => { draggingBw = false; });
+  el.sliderBw.addEventListener("pointercancel", () => { draggingBw = false; });
   el.sliderBw.addEventListener("input", () => {
     const pct = Number(el.sliderBw.value);
     el.valBw.textContent = `${pct}%`;
@@ -749,6 +869,23 @@
     }
   });
 
+  if (el.btnDirectLink) {
+    el.btnDirectLink.addEventListener("click", () => {
+      const nextDown = !directLinkDown;
+      if (sendControl({ type: "set_direct_link", down: nextDown })) {
+        showFeedback(nextDown ? "DIRECT LINK CUT" : "DIRECT LINK RESTORED");
+      }
+    });
+  }
+
+  if (el.btnRestoreMl) {
+    el.btnRestoreMl.addEventListener("click", () => {
+      if (sendControl({ type: "restore_baseline" })) {
+        showFeedback("BASELINE MODEL RESTORED");
+      }
+    });
+  }
+
   el.btnReroll.addEventListener("click", () => {
     demoActive = false;
     setCaption("");
@@ -788,9 +925,53 @@
 
   el.btnDoomsday.addEventListener("click", runDoomsdayMacro);
 
+  async function loadMeasureResults() {
+    try {
+      const resp = await fetch("/api/measure");
+      if (!resp.ok) {
+        el.resultsGrid.textContent = "Run `python -m tests.measure` to generate tests/measure_results.json.";
+        return;
+      }
+      const r = await resp.json();
+      const cells = [
+        ["AVG LOSS", `${r.avg_channel_loss_pct}%`],
+        ["TIER 1 DECODED", `${r.tier1_decoded_seeds}/${r.num_seeds}`],
+        ["T1 PKTS (MED/P95)", `${r.tier1_packets_median} / ${r.tier1_packets_p95}`],
+        ["T1 FIRST MS (MED)", `${r.t_first_critical_ms_median} ms`],
+        ["TIER 2 OVERHEAD", `${r.tier2_overhead_pct_median}%`],
+        ["STOP-WAIT ARQ STALL", `${r.arq_stall_rate_pct}%`],
+        ["STOP-WAIT ARQ DELIV", `${r.arq_delivered_pct_median}%`],
+        ["SEL-REPEAT ARQ STALL", `${r.selective_repeat_stall_rate_pct ?? "—"}%`],
+        ["REP x3 GAP RATE", `${r.repetition_x3_gap_rate_pct}%`],
+        ["ML ACC (HELD-OUT)", r.ml && r.ml.accuracy != null ? `${(r.ml.accuracy * 100).toFixed(2)}%` : "—"],
+      ];
+      el.resultsGrid.innerHTML = "";
+      for (const [label, val] of cells) {
+        const div = document.createElement("div");
+        div.className = "res-cell";
+        const l = document.createElement("span");
+        l.className = "res-label";
+        l.textContent = label;
+        const v = document.createElement("span");
+        v.className = "res-val";
+        v.textContent = String(val);
+        div.appendChild(l);
+        div.appendChild(v);
+        el.resultsGrid.appendChild(div);
+      }
+    } catch (_) {
+      el.resultsGrid.textContent = "Could not load /api/measure.";
+    }
+  }
+
+  if (el.btnRefreshResults) {
+    el.btnRefreshResults.addEventListener("click", loadMeasureResults);
+  }
+
   // Boot
   clearEmblem();
   resetDisplaysForDisconnect();
+  loadMeasureResults();
   connect();
   rafId = window.requestAnimationFrame(drawWaterfall);
 
